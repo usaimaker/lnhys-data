@@ -191,19 +191,42 @@
     var i = s.indexOf("【风险提示】");
     return i < 0 ? s : s.slice(0, i);
   }
-  function score(it, kw, excludeRisk) {
+  function score(it, kw, excludeRisk, strictBody) {
     var s = 0;
     if (it.title && it.title.indexOf(kw) >= 0) s += 10;
     if (it.symptom && it.symptom.indexOf(kw) >= 0) s += 8;
     for (var i = 0; i < it.tags.length; i++) if (it.tags[i].indexOf(kw) >= 0) s += 6;
-    var body = excludeRisk ? bodyNoRisk(it) : (it.summary || "");
-    if (body.indexOf(kw) >= 0) s += 3;
-    if (!s && it._ft && it._ft.indexOf(kw) >= 0) s += 2;   // 正文命中
+    // 正文命中：症状词搜索(strictBody)时，正文里"顺带提及"（如水肿方里列举"静脉曲张等"、
+    // 腹壁静脉曲张加柴胡）不算对症，只有 title/symptom 命中才召回；药名搜索保留全文命中。
+    if (!strictBody) {
+      var body = excludeRisk ? bodyNoRisk(it) : (it.summary || "");
+      if (body.indexOf(kw) >= 0) s += 3;
+      if (!s && it._ft && it._ft.indexOf(kw) >= 0) s += 2;   // 正文命中
+    }
     if (s > 0) s += (it.q || 0) * 4;   // 已校对内容优先
     return s;
   }
 
-  function rank(list, kw) {
+  // 判定关键词是「症状词」还是「药名/方法词」。数据驱动：
+  //   sym    = symptom(适用症)字段命中数
+  //   bodyOnly = 仅在正文命中、标题/症状都没命中的条数
+  // 症状词有专属方(sym>0)且正文顺带提及很少(bodyOnly <= sym*3+30) -> 收紧正文，
+  //   避免搜"静脉曲张"把"清化湿热·食疗方"(腹壁静脉曲张加柴胡)等无关方召回；
+  // 药名词正文命中是数量级差异(黄芪1826/甘草4942/当归3328) -> 保留全文，否则搜不到含药方。
+  function isSymptomKw(list, kw) {
+    var sym = 0, bodyOnly = 0;
+    for (var i = 0; i < list.length; i++) {
+      var it = list[i];
+      if (it.flag && !SHOW_INTERNAL) continue;   // 与 rank 的可见集一致
+      var inSym = it.symptom && it.symptom.indexOf(kw) >= 0;
+      var inTitle = it.title && it.title.indexOf(kw) >= 0;
+      if (inSym) sym++;
+      else if (!inTitle && (it.summary || '').indexOf(kw) >= 0) bodyOnly++;
+    }
+    return sym > 0 && bodyOnly <= sym * 3 + 30;
+  }
+
+  function rank(list, kw, strictBody) {
     var pop = isPopKw(kw);
     var out = [];
     for (var i = 0; i < list.length; i++) {
@@ -211,7 +234,7 @@
       // 默认隐藏：flag=1 内服≥5味复杂方；flag=2 正文无可执行内容（缺药材/用法，看了也不知怎么用）
       // 二者都不删数据，加 ?full 或 ?internal=1 仍可查全
       if (it.flag && !SHOW_INTERNAL) continue;
-      var sc = score(it, kw, pop);
+      var sc = score(it, kw, pop, strictBody);
       if (sc > 0) out.push({ s: sc, it: it });
     }
     out.sort(function (a, b) { return b.s - a.s; });
@@ -220,13 +243,16 @@
 
   function search(kw) {
     return loadIdx().then(function (list) {
+      // 症状词收紧正文命中：避免搜"静脉曲张"把"清化湿热·食疗方""水肿·熏洗法"等
+      // 正文顺带提及的无关方召回；药名词（黄芪/甘草…）保持全文搜索。
+      var strict = isSymptomKw(list, kw);
       return buildFullText()
         .then(function () {
-          var res = rank(list, kw);
+          var res = rank(list, kw, strict);
           // 同义扩展：宝宝/婴儿/幼儿 + 病名 → 同时搜裸病名（如「宝宝湿疹」也召回「湿疹」）
           var m = /^(宝宝|婴儿|幼儿)(.+)$/.exec(kw);
           if (m && m[2]) {
-            var r2 = rank(list, m[2]);
+            var r2 = rank(list, m[2], isSymptomKw(list, m[2]));
             var seen = {}, merged = [];
             res.concat(r2).forEach(function (it) {
               if (!seen[it._id]) { seen[it._id] = 1; merged.push(it); }
@@ -235,7 +261,7 @@
           }
           return res;
         })
-        .catch(function () { return rank(list, kw); });
+        .catch(function () { return rank(list, kw, strict); });
     });
   }
 
