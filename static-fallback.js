@@ -246,7 +246,9 @@
       // 症状词收紧正文命中：避免搜"静脉曲张"把"清化湿热·食疗方""水肿·熏洗法"等
       // 正文顺带提及的无关方召回；药名词（黄芪/甘草…）保持全文搜索。
       var strict = isSymptomKw(list, kw);
-      return buildFullText()
+      // 症状词搜索严格按 title/symptom 命中，不需要拉取全部密文正文(约47MB)；
+      // 仅药名/方法词才构建全文索引，大幅缩短国内移动网络加载时间。
+      return (strict ? Promise.resolve() : buildFullText())
         .then(function () {
           var res = rank(list, kw, strict);
           // 同义扩展：宝宝/婴儿/幼儿 + 病名 → 同时搜裸病名（如「宝宝湿疹」也召回「湿疹」）
