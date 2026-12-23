@@ -75,38 +75,52 @@
   function mapItem(a) {
     return { _id: a[0], title: a[1], symptom: a[2], summary: a[3], tags: a[4] ? [a[4]] : [], source: a[4] || '', _sh: a[5], q: a[6] || 0, flag: a[7] || 0 };
   }
-  // 带一次重试的 fetch（防瞬断导致整块丢失）
+  // 轻量索引行：[sid,title,sym,20字预览,source,shard,flag,q]
+  function mapLite(a) {
+    return { _id: a[0], title: a[1], symptom: a[2], summary: a[3] || '', tags: a[4] ? [a[4]] : [], source: a[4] || '', _sh: a[5], q: a[7] || 0, flag: a[6] || 0 };
+  }
+  // 带超时与一次重试的 fetch（弱网下不永久挂起）
+  function fetchOnce(url, ms) {
+    var ctl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    var timer = ctl ? setTimeout(function () { ctl.abort(); }, ms || 25000) : null;
+    return fetch(url, { cache: 'no-cache', signal: ctl ? ctl.signal : undefined })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (j) { if (timer) clearTimeout(timer); return j; },
+            function (e) { if (timer) clearTimeout(timer); throw e; });
+  }
   function fetchJSON(url) {
-    return fetch(url, { cache: 'no-cache' }).then(function (r) {
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      return r.json();
-    }).catch(function (e) {
-      return fetch(url, { cache: 'no-store' }).then(function (r) {
-        if (!r.ok) throw new Error('HTTP ' + r.status);
-        return r.json();
-      });
-    });
+    return fetchOnce(url, 25000).catch(function () { return fetchOnce(url, 25000); });
   }
   function loadIdx() {
     if (idxCache) return Promise.resolve(idxCache);
     if (idxPromise) return idxPromise;
-    idxPromise = fetchJSON(DATA_BASE + 'idx.json')
-      .then(function (j) {
-        idxMeta = j || null;
+    // 优先单文件轻量索引（~3MB gzip，一次请求），失败再回退旧 9 分片
+    idxPromise = fetchJSON(DATA_BASE + 'lite.json')
+      .then(function (arr) {
+        if (!arr || !arr.length || !arr[0] || arr[0].length !== 8) throw new Error('bad lite');
+        idxMeta = { n: arr.length };
         renderVersion();
-        // 兼容单文件 idx(v6) 与分块 idx(v7: manifest.chunks)
-        if (!j.chunks) {
-          idxCache = (j.items || []).map(mapItem);
-          return idxCache;
-        }
-        return Promise.all(j.chunks.map(function (fn) {
-          return fetchJSON(DATA_BASE + fn).catch(function () { return []; });
-        })).then(function (arrs) {
-          var flat = [];
-          arrs.forEach(function (a) { if (a && a.length) flat = flat.concat(a); });
-          idxCache = flat.map(mapItem);
-          return idxCache;
-        });
+        idxCache = arr.map(mapLite);
+        return idxCache;
+      })
+      .catch(function () {
+        return fetchJSON(DATA_BASE + 'idx.json')
+          .then(function (j) {
+            idxMeta = j || null;
+            renderVersion();
+            if (!j.chunks) {
+              idxCache = (j.items || []).map(mapItem);
+              return idxCache;
+            }
+            return Promise.all(j.chunks.map(function (fn) {
+              return fetchJSON(DATA_BASE + fn).catch(function () { return []; });
+            })).then(function (arrs) {
+              var flat = [];
+              arrs.forEach(function (a) { if (a && a.length) flat = flat.concat(a); });
+              idxCache = flat.map(mapItem);
+              return idxCache;
+            });
+          });
       })
       .catch(function (e) { idxPromise = null; throw e; });
     return idxPromise;
