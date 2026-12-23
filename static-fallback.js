@@ -89,7 +89,8 @@
             function (e) { if (timer) clearTimeout(timer); throw e; });
   }
   function fetchJSON(url) {
-    return fetchOnce(url, 25000).catch(function () { return fetchOnce(url, 25000); });
+    // 国内直连 GitHub Pages 约 20~30KB/s，3MB 索引需 100~150s，超时不可设太短
+    return fetchOnce(url, 180000).catch(function () { return fetchOnce(url, 180000); });
   }
   function loadIdx() {
     if (idxCache) return Promise.resolve(idxCache);
