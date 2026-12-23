@@ -634,7 +634,7 @@
 <!-- Toast提示 -->
 <div class="toast" id="toast"></div>
 
-<script src="./static-fallback.js?v=20261129r51"></script>
+<script src="./static-fallback.js?v=20261223r70"></script>
 <script>
 // ==================== 配置 ====================
 const ENV_ID = 'a-111-d2g28k3679a4b653c';
@@ -776,6 +776,7 @@ function switchHomeTab(tab) {
   document.getElementById('tab-hot').classList.toggle('active', tab === 'hot');
   document.getElementById('tab-all').classList.toggle('active', tab === 'all');
   if (tab === 'all') {
+    document.getElementById('home-list').innerHTML = '<div class="loading">📚 正在加载全部方法...</div>';
     if (window.LNHY_STATIC && window.LNHY_STATIC.allItems) {
       window.LNHY_STATIC.loadIdx().then(function () { buildCatBar(); loadCatList('', 1); });
     } else {
@@ -833,6 +834,20 @@ function gotoCatPage(p) { loadCatList(currentCat, p); }
 // ==================== 热门方法 ====================
 async function loadHotMethods() {
   const list = document.getElementById('home-list');
+  // 秒开：先读 7KB 热门快照，不等 10MB 全量索引（弱网下首页不再长时间空白）
+  try {
+    const hr = await fetch('./data/hot.json', { cache: 'no-cache' });
+    if (hr.ok) {
+      const hj = await hr.json();
+      if (hj.list && hj.list.length > 0) {
+        list.innerHTML = `
+          <div style="padding: 0 0 8px; color:#888;font-size:13px;">🔥 热门小方法</div>
+          ${hj.list.map(item => renderMethodCard(item)).join('')}
+        `;
+        return;
+      }
+    }
+  } catch (e) {}
   try {
     const result = await callFn('queryMethods', { action: 'getHot', openid: OPENID });
     if (result.list && result.list.length > 0) {
